@@ -12,5 +12,3 @@ How it works:
 
 Everything here is plain bash. The exercises are the lessons; the runner is
 just a friendly bash script.
-
-Press Enter to begin.
