@@ -1,0 +1,16 @@
+Welcome to bashling.
+
+Bashling teaches bash the same way rustlings teaches Rust: you repair small,
+broken scripts and get checked after every save. No videos, no walls of text —
+one tiny skill per exercise, in order.
+
+How it works:
+  1. Run ./bashling and keep your editor open on the exercise it shows.
+  2. Read the TODO, change the script, save.
+  3. The check re-runs automatically. When it passes, press n.
+  4. Stuck? Press h for a hint, s for the solution, l to see progress.
+
+Everything here is plain bash. The exercises are the lessons; the runner is
+just a friendly bash script.
+
+Press Enter to begin.

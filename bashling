@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+# bashling — learn bash by fixing broken scripts.
+#
+# A tiny, dependency-free practice runner in the spirit of rustlings.
+# Run `./bashling` for the interactive session, or `./bashling help`.
+set -uo pipefail
+
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+EXERCISES="$ROOT/exercises"
+SOLUTIONS="$ROOT/solutions"
+STATE="$ROOT/.bashling_state"
+VERSION="1.0.0"
+
+# ── colors (only when talking to a terminal) ────────────────────────────────
+if [[ -t 1 ]]; then
+  B=$'\e[1m' D=$'\e[2m' G=$'\e[32m' R=$'\e[31m' Y=$'\e[33m' C=$'\e[36m' Z=$'\e[0m'
+else
+  B="" D="" G="" R="" Y="" C="" Z=""
+fi
+
+# ── exercise discovery ──────────────────────────────────────────────────────
+mapfile -t EX_FILES < <(cd "$EXERCISES" 2>/dev/null && find . -type f -name '*.sh' | sed 's|^\./||' | LC_ALL=C sort)
+
+name_of()      { local p=${1##*/}; printf '%s' "${p%.sh}"; }
+rel_for_name() {
+  local rel
+  for rel in "${EX_FILES[@]}"; do
+    [[ $(name_of "$rel") == "$1" ]] && { printf '%s' "$rel"; return 0; }
+  done
+  return 1
+}
+
+# ── progress state ──────────────────────────────────────────────────────────
+STATE_EXISTED=1
+[[ -f $STATE ]] || STATE_EXISTED=0
+touch "$STATE" 2>/dev/null || true
+is_done() { grep -qxF "$(name_of "$1")" "$STATE" 2>/dev/null; }
+mark_done() {
+  is_done "$1" || printf '%s\n' "$(name_of "$1")" >>"$STATE"
+}
+mark_undone() {
+  local name tmp
+  name=$(name_of "$1")
+  tmp=$(mktemp)
+  grep -vxF "$name" "$STATE" >"$tmp" 2>/dev/null || true
+  mv "$tmp" "$STATE"
+}
+done_count() {
+  local n=0 rel
+  for rel in "${EX_FILES[@]}"; do is_done "$rel" && n=$((n + 1)); done
+  printf '%s' "$n"
+}
+all_done() { (( $(done_count) == ${#EX_FILES[@]} )); }
+current_rel() {
+  local rel
+  for rel in "${EX_FILES[@]}"; do
+    is_done "$rel" || { printf '%s' "$rel"; return 0; }
+  done
+  printf '%s' "${EX_FILES[${#EX_FILES[@]}-1]}"
+}
+
+# ── checking ────────────────────────────────────────────────────────────────
+# Runs an exercise in a throwaway directory so lessons cannot litter the repo.
+check_file() {
+  local abs=$1 tmp out status=0
+  tmp=$(mktemp -d)
+  out=$(cd "$tmp" && timeout 10 bash "$ROOT/lib/run-exercise.sh" "$ROOT/lib/check.sh" "$abs" 2>&1) || status=$?
+  rmdir "$tmp" 2>/dev/null || rm -rf "$tmp"
+  [[ -n $out ]] && printf '%s\n' "$out"
+  if (( status == 124 )); then
+    printf '%s\n' "${R}timed out after 10s (infinite loop?)${Z}"
+  fi
+  return "$status"
+}
+
+# ── presentation ────────────────────────────────────────────────────────────
+clear_screen() {
+  if [[ -t 1 ]] && command -v clear >/dev/null; then clear; fi
+}
+header() {
+  printf '%s %s\n' "${B}bashling${Z}" "${D}· $(done_count)/${#EX_FILES[@]} done${Z}"
+  printf '%s\n\n' "${D}──────────────────────────────────────────────${Z}"
+}
+show_hints() {
+  local abs=$1 rel hints
+  rel=${abs#"$EXERCISES"/}
+  hints=$(sed -n 's/^#[[:space:]]*HINT:[[:space:]]*//p' "$abs")
+  if [[ -z $hints ]]; then
+    printf '%s\n' "No hint for this exercise — read the TODO comments."
+  else
+    printf '%s\n' "${Y}Hint${Z}"
+    printf '%s\n' "$hints" | sed 's/^/  /'
+  fi
+  printf '%s\n' "${D}Topic notes: exercises/${rel%/*}/README.md${Z}"
+}
+show_solution() {
+  local rel=$1 file="$SOLUTIONS/$1"
+  if [[ ! -f $file ]]; then
+    printf '%s\n' "No solution recorded for $rel."
+    return 1
+  fi
+  printf '%s\n\n' "${D}── solution · $rel ──${Z}"
+  cat "$file"
+}
+press_key() {
+  local _=""
+  printf '%s' "${D}press any key${Z}"
+  IFS= read -rsn1 -t 30 _ || true
+  printf '\n'
+}
+welcome_once() {
+  (( STATE_EXISTED )) && return 0
+  if [[ -f $ROOT/messages/welcome.txt ]]; then
+    cat "$ROOT/messages/welcome.txt"
+    printf '\n%s' "${D}Press Enter to begin.${Z}"
+    IFS= read -r _ || true
+    printf '\n'
+  fi
+}
+final_message() {
+  if [[ -f $ROOT/messages/final.txt ]]; then
+    printf '\n'
+    cat "$ROOT/messages/final.txt"
+  else
+    printf '\n%s\n' "${G}All exercises done. Nice.${Z}"
+  fi
+}
+
+# ── commands ────────────────────────────────────────────────────────────────
+resolve_rel() {
+  local name=${1-}
+  if [[ -z $name ]]; then
+    current_rel
+  else
+    rel_for_name "$name" || { printf '%s\n' "No exercise named '$name'. Try ./bashling list." >&2; return 1; }
+  fi
+}
+
+cmd_run() {
+  local rel abs
+  rel=$(resolve_rel "${1-}") || return 1
+  abs="$EXERCISES/$rel"
+  printf '%s\n' "${C}exercises/$rel${Z}"
+  printf '\n'
+  if check_file "$abs"; then
+    printf '\n%s\n' "${G}✓ passed${Z}"
+    return 0
+  fi
+  printf '\n%s\n' "${R}✗ not yet${Z} ${D}— h for a hint${Z}"
+  return 1
+}
+
+cmd_hint() {
+  local rel
+  rel=$(resolve_rel "${1-}") || return 1
+  show_hints "$EXERCISES/$rel"
+}
+
+cmd_solution() {
+  local rel
+  rel=$(resolve_rel "${1-}") || return 1
+  show_solution "$rel"
+}
+
+cmd_next() {
+  local rel
+  rel=$(resolve_rel "") || return 1
+  printf '%s\n' "${C}exercises/$rel${Z}"
+  if ! check_file "$EXERCISES/$rel"; then
+    printf '\n%s\n' "${R}✗ not yet${Z} ${D}— fix it, then run next again${Z}"
+    return 1
+  fi
+  mark_done "$rel"
+  printf '\n%s\n' "${G}✓ passed${Z}"
+  if all_done; then
+    final_message
+  else
+    printf '%s\n' "Next up: ${C}exercises/$(current_rel)${Z}"
+  fi
+}
+
+cmd_list() {
+  local rel dir prev="" cur mark
+  cur=$(current_rel)
+  header
+  for rel in "${EX_FILES[@]}"; do
+    dir=${rel%%/*}
+    if [[ $dir != "$prev" ]]; then
+      printf '\n%s\n' "${B}$dir${Z}"
+      prev=$dir
+    fi
+    if is_done "$rel"; then
+      printf '  %s %s\n' "${G}[x]${Z}" "${D}$(basename "$rel" .sh)${Z}"
+    elif [[ $rel == "$cur" ]]; then
+      printf '  %s %s\n' "${C}[>]${Z}" "$(basename "$rel" .sh)"
+    else
+      printf '  %s %s\n' "[ ]" "$(basename "$rel" .sh)"
+    fi
+  done
+  printf '\n'
+}
+
+cmd_reset() {
+  local rel name tmp
+  if [[ ${1-} == "--all" ]]; then
+    git -C "$ROOT" checkout -- exercises 2>/dev/null || { printf '%s\n' "git checkout failed — not a git repo?" >&2; return 1; }
+    rm -f "$STATE"
+    printf '%s\n' "All exercises restored; progress cleared."
+    return 0
+  fi
+  rel=$(resolve_rel "${1-}") || return 1
+  git -C "$ROOT" checkout -- "exercises/$rel" 2>/dev/null || { printf '%s\n' "git checkout failed — not a git repo?" >&2; return 1; }
+  mark_undone "$rel"
+  printf '%s\n' "Restored exercises/$rel."
+}
+
+cmd_watch() {
+  if [[ ! -t 0 || ! -t 1 ]]; then
+    cmd_run "${1-}"
+    return
+  fi
+  welcome_once
+  if all_done; then
+    final_message
+    printf '\n%s\n' "${D}./bashling reset --all to start over${Z}"
+    return 0
+  fi
+  local redraw=1 passed=0 rel abs key hash newhash
+  rel=$(current_rel)
+  abs="$EXERCISES/$rel"
+  while :; do
+    if (( redraw )); then
+      clear_screen
+      header
+      printf '%s\n\n' "${C}exercises/$rel${Z}"
+      passed=0
+      if check_file "$abs"; then
+        passed=1
+        printf '\n%s\n' "${G}✓ passed${Z} ${D}— n for next${Z}"
+      else
+        printf '\n%s\n' "${R}✗ not yet${Z}"
+      fi
+      printf '\n%s\n' "${D}Enter re-run · n next · h hint · s solution · l list · q quit${Z}"
+      hash=$(cksum "$abs")
+      redraw=0
+    fi
+    key=""
+    IFS= read -rsn1 -t 1 key || true
+    if [[ -n $key ]]; then
+      case $key in
+        n|N)
+          if (( passed )); then
+            mark_done "$rel"
+            if all_done; then
+              clear_screen
+              header
+              final_message
+              printf '\n%s\n' "${D}./bashling reset --all to start over${Z}"
+              return 0
+            fi
+            rel=$(current_rel)
+            abs="$EXERCISES/$rel"
+          else
+            printf '%s\n' "${Y}Not passed yet — fix the file first.${Z}"
+          fi
+          redraw=1
+          ;;
+        h|H) show_hints "$abs"; press_key; redraw=1 ;;
+        s|S) show_solution "$rel"; press_key; redraw=1 ;;
+        l|L) cmd_list; press_key; redraw=1 ;;
+        q|Q) printf '\n'; return 0 ;;
+        *) redraw=1 ;;
+      esac
+    else
+      newhash=$(cksum "$abs")
+      [[ $newhash != "$hash" ]] && redraw=1
+    fi
+  done
+}
+
+cmd_help() {
+  cat <<EOF
+${B}bashling $VERSION${Z} — learn bash by fixing broken scripts
+
+${B}usage${Z}
+  ./bashling              interactive session (watch the current exercise)
+  ./bashling run [name]   check an exercise once
+  ./bashling list         show all exercises and progress
+  ./bashling hint [name]  show hints for an exercise
+  ./bashling solution [name]
+                          show the reference solution
+  ./bashling next         check the current exercise and mark it done
+  ./bashling reset [name] restore an exercise (or --all, clearing progress)
+  ./bashling selftest     verify every exercise fails and every solution passes
+
+${B}how it works${Z}
+  Each exercise is a small bash script under exercises/ ending in a
+  bashling_test() function. Fix the TODO lines. The checks assert that your
+  script produces the right output, functions, files or exit statuses.
+  Your progress lives in .bashling_state (gitignored).
+EOF
+}
+
+main() {
+  local cmd=${1:-watch}
+  [[ $# -gt 0 ]] && shift
+  case $cmd in
+    watch|"")     cmd_watch "${1-}" ;;
+    run|check)    cmd_run "${1-}" ;;
+    next)         cmd_next ;;
+    list|ls)      cmd_list ;;
+    hint|h)       cmd_hint "${1-}" ;;
+    solution|sol|s) cmd_solution "${1-}" ;;
+    reset)        cmd_reset "${1-}" ;;
+    selftest)     exec bash "$ROOT/tests/selftest.sh" ;;
+    help|-h|--help) cmd_help ;;
+    version|-V|--version) printf 'bashling %s\n' "$VERSION" ;;
+    *)
+      printf 'Unknown command: %s\n\n' "$cmd" >&2
+      cmd_help >&2
+      return 2
+      ;;
+  esac
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  main "$@"
+fi

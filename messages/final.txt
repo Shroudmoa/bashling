@@ -1,0 +1,13 @@
+You finished bashling. You can now read, write and debug bash that is:
+
+- quoted correctly and safe with whitespace
+- argued, looped, branched and factored into functions
+- comfortable with arrays, strings, arithmetic and exit codes
+- able to redirect, pipe, glob, parse options, and clean up after itself
+
+That is enough bash for dotfiles, bootstraps, CI glue and homelab tooling.
+The next level is reading other people's scripts: pick a small one, run it with
+`bash -x`, and follow one line at a time. Then write your own.
+
+Re-run any topic with ./bashling list and a name, or start over with
+./bashling reset --all.
